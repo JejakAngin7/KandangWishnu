@@ -1,0 +1,902 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#17794A">
+<script src="https://cdn.jsdelivr.net/npm/mqtt@4.3.8/dist/mqtt.min.js"></script>
+<script>window.REMOTE=true;</script>
+</head>
+<body>
+<style>
+#login{position:fixed; inset:0; z-index:60; background:var(--bg); display:grid; place-items:center; padding:16px; overflow:auto}
+#loginForm{width:100%; max-width:420px; display:grid; gap:14px}
+#loginForm h2{margin:0; font-size:21px}
+#loginForm p{margin:0; color:var(--muted); font-size:14px}
+#loginForm label{display:grid; gap:5px; font-size:13px; font-weight:650; color:var(--muted)}
+#loginForm input[type=text],#loginForm input[type=password],#loginForm input[type=number]{
+  min-height:48px; border:1px solid var(--line); border-radius:10px; padding:8px 12px; background:var(--bg); color:var(--ink); font:inherit; font-size:16px}
+#loginForm input:focus-visible{outline:2px solid var(--accent); outline-offset:1px}
+#loginForm .chk{display:flex; gap:10px; align-items:center; font-weight:500; color:var(--ink); font-size:15px}
+#loginForm .chk input{width:20px; height:20px; accent-color:var(--accent)}
+#loginForm details{font-size:14px}
+#loginForm summary{cursor:pointer; color:var(--muted); font-weight:650; min-height:32px}
+#loginForm .adv{display:grid; gap:10px; margin-top:8px}
+#loginForm .two{display:grid; grid-template-columns:1fr 1fr; gap:10px}
+#lgErr{color:var(--bad); font-size:14px; min-height:1.3em}
+</style>
+<div id="login" hidden role="dialog" aria-modal="true" aria-labelledby="loginT">
+  <form class="card" id="loginForm" autocomplete="on">
+    <div>
+      <h2 id="loginT">Masuk ke kandang</h2>
+      <p>Akses lewat internet. Gunakan akun yang dibuat di broker EMQX.</p>
+    </div>
+    <label for="lgUser">Username<input id="lgUser" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+    <label for="lgPass">Password<input id="lgPass" type="password" autocomplete="current-password" required></label>
+    <label class="chk" for="lgKeep"><input id="lgKeep" type="checkbox" checked>Ingat di HP ini</label>
+    <details>
+      <summary>Pengaturan broker</summary>
+      <div class="adv">
+        <label for="lgHost">Alamat broker<input id="lgHost" type="text" autocapitalize="none" spellcheck="false"></label>
+        <div class="two">
+          <label for="lgPort">Port WebSocket TLS<input id="lgPort" type="text" inputmode="numeric"></label>
+          <label for="lgPath">Path<input id="lgPath" type="text" autocapitalize="none" spellcheck="false"></label>
+        </div>
+        <label for="lgBase">Awalan topik<input id="lgBase" type="text" autocapitalize="none" spellcheck="false"></label>
+      </div>
+    </details>
+    <div id="lgErr" role="alert"></div>
+    <button class="btn primary" id="lgGo" type="submit">Masuk</button>
+  </form>
+</div>
+<title>Kandang Ayam</title>
+<style>
+/* Tata letak: header menempel di atas, satu kolom maksimal 760px, empat tab di bawah (Pantau, Kontrol, Setelan, Riwayat). Aksen hijau; merah, kuning, biru hanya untuk status. */
+:root{
+  --bg:#EDF1EC; --surface:#FFFFFF; --surface2:#E3E9E2; --ink:#15201A; --muted:#566559; --line:#C9D3C9;
+  --accent:#17794A; --on-accent:#FFFFFF;
+  --ok:#17794A; --ok-bg:#DCF0E3; --warn:#975600; --warn-bg:#FFEBC8; --bad:#BC3328; --bad-bg:#FBE0DC;
+  --info:#1B64A3; --info-bg:#DCEAF7; --hot:#CF531C;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --nav-h:64px;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0E1410; --surface:#161E19; --surface2:#1F2A23; --ink:#E4ECE6; --muted:#93A399; --line:#2B3A31;
+    --accent:#4CCB8C; --on-accent:#04140B;
+    --ok:#4CCB8C; --ok-bg:#12331F; --warn:#F2B655; --warn-bg:#3A2A0C; --bad:#FF8576; --bad-bg:#411B17;
+    --info:#72B6F2; --info-bg:#11283F; --hot:#FF8F5E; color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0E1410; --surface:#161E19; --surface2:#1F2A23; --ink:#E4ECE6; --muted:#93A399; --line:#2B3A31;
+  --accent:#4CCB8C; --on-accent:#04140B;
+  --ok:#4CCB8C; --ok-bg:#12331F; --warn:#F2B655; --warn-bg:#3A2A0C; --bad:#FF8576; --bad-bg:#411B17;
+  --info:#72B6F2; --info-bg:#11283F; --hot:#FF8F5E; color-scheme:dark;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 var(--sans);
+  padding-left:max(16px,env(safe-area-inset-left,0px)); padding-right:max(16px,env(safe-area-inset-right,0px));
+  padding-bottom:calc(var(--nav-h) + 24px + env(safe-area-inset-bottom,0px));
+}
+body::before{content:""; position:fixed; inset:0 0 auto; height:env(safe-area-inset-top,0px); z-index:30; background:var(--bg)}
+button{font:inherit; color:inherit; cursor:pointer}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--accent); outline-offset:2px}
+h1,h2,h3,p{margin:0}
+.wrap{max-width:760px; margin:0 auto}
+.num{font-variant-numeric:tabular-nums}
+.ic{width:1.25em; height:1.25em; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round}
+.ic.fill{fill:currentColor; stroke:none}
+
+/* header */
+.top{position:sticky; top:env(safe-area-inset-top,0px); z-index:20; background:var(--bg); border-bottom:1px solid var(--line); margin-inline:-16px; padding-inline:16px}
+.top-in{max-width:760px; margin:0 auto; display:flex; align-items:center; justify-content:space-between; gap:10px; padding-block:10px; flex-wrap:wrap}
+.brand{display:flex; align-items:center; gap:10px; min-width:0}
+.logo{width:38px; height:38px; border-radius:10px; background:var(--accent); color:var(--on-accent); display:grid; place-items:center; flex:none}
+.brand h1{font-size:17px; line-height:1.2; font-weight:650}
+.brand p{font-size:12px; color:var(--muted)}
+.chips{display:flex; gap:6px; flex-wrap:wrap}
+.chip{display:inline-flex; align-items:center; gap:6px; min-height:32px; padding:4px 10px; border-radius:999px; border:1px solid var(--line); background:var(--surface); font-size:12.5px; font-weight:600; white-space:nowrap}
+.chip .dot{width:8px; height:8px; border-radius:50%; background:var(--muted)}
+.chip.ok{color:var(--ok); border-color:var(--ok)} .chip.ok .dot{background:var(--ok)}
+.chip.bad{color:var(--bad); border-color:var(--bad); background:var(--bad-bg)} .chip.bad .dot{background:var(--bad)}
+.chip.warn{color:var(--warn); border-color:var(--warn); background:var(--warn-bg)} .chip.warn .dot{background:var(--warn)}
+.chip.info{color:var(--info); border-color:var(--info); background:var(--info-bg)} .chip.info .dot{background:var(--info)}
+.lockbtn{position:relative; overflow:hidden; min-height:36px}
+.lockbtn::after{content:""; position:absolute; inset:0; background:var(--accent); opacity:.28; transform:scaleX(0); transform-origin:left}
+.lockbtn.holding::after{transform:scaleX(1); transition:transform .7s linear}
+.lockbtn.open{background:var(--ok-bg); border-color:var(--ok); color:var(--ok)}
+
+/* umum */
+main{display:grid; gap:14px; padding-top:14px}
+.panel{display:grid; gap:14px}
+.card{background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:16px}
+.card h2{font-size:12.5px; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); font-weight:650; margin-bottom:12px}
+.banner{border-radius:12px; padding:12px 14px; border:1px solid; font-weight:600}
+.banner.bad{background:var(--bad-bg); border-color:var(--bad); color:var(--bad)}
+.banner.warn{background:var(--warn-bg); border-color:var(--warn); color:var(--warn)}
+.banner.info{background:var(--info-bg); border-color:var(--info); color:var(--info)}
+.banner small{display:block; font-weight:500; opacity:.9}
+.alarm{display:grid; gap:10px}
+.alarm ul{margin:0; padding-left:18px; font-weight:600}
+.alarm .acts{display:flex; gap:8px; flex-wrap:wrap}
+.btn{min-height:48px; padding:10px 16px; border-radius:12px; border:1px solid var(--line); background:var(--surface); font-weight:650}
+.btn.primary{background:var(--accent); border-color:var(--accent); color:var(--on-accent)}
+.btn.danger{background:var(--bad); border-color:var(--bad); color:#fff}
+.btn.ghost{background:transparent}
+.btn:disabled,.btn[aria-disabled="true"]{opacity:.5}
+.demo{display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:13px}
+.demo b{margin-right:4px}
+.demo button{min-height:36px; padding:4px 10px; border-radius:8px; border:1px solid var(--info); background:transparent; color:var(--info); font-weight:600}
+.demo button.on{background:var(--info); color:var(--surface)}
+
+/* pantau */
+.hero{display:grid; grid-template-columns:1fr 1fr; gap:12px}
+.hero.stale{opacity:.55}
+.read .lab{font-size:12.5px; color:var(--muted); font-weight:600}
+.read .big{font-size:clamp(40px,12vw,58px); line-height:1.02; font-weight:650; letter-spacing:-.03em; font-variant-numeric:tabular-nums}
+.read .big small{font-size:.4em; font-weight:600; margin-left:2px; color:var(--muted); letter-spacing:0}
+.read .state{display:inline-block; margin-top:6px; padding:3px 10px; border-radius:999px; font-size:13px; font-weight:650; background:var(--surface2)}
+.state.ok{background:var(--ok-bg); color:var(--ok)} .state.warn{background:var(--warn-bg); color:var(--warn)}
+.state.bad{background:var(--bad-bg); color:var(--bad)} .state.info{background:var(--info-bg); color:var(--info)}
+.sum{margin-top:14px; padding-top:12px; border-top:1px solid var(--line); font-size:15px}
+.scale svg{display:block; width:100%; max-width:560px; margin:0 auto; height:auto}
+body.has-apply{padding-bottom:calc(var(--nav-h) + 110px + env(safe-area-inset-bottom,0px))}
+.scale .tx{font:600 10px var(--sans); fill:var(--muted); text-anchor:middle}
+.scale .tx.b{fill:var(--bad)} .scale .tx.i{fill:var(--info)} .scale .tx.g{fill:var(--ok)}
+.scale .val{font:700 13px var(--sans); fill:var(--ink); text-anchor:middle}
+.z-bad{fill:var(--bad-bg)} .z-cold{fill:var(--info-bg)} .z-ok{fill:var(--ok-bg)} .z-fan{fill:var(--surface2)} .z-hot{fill:var(--warn-bg)}
+.legend{display:flex; gap:6px 14px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-top:6px}
+.sens{display:grid; grid-template-columns:1fr 1fr; gap:10px}
+.sn{border:1px solid var(--line); border-radius:12px; padding:10px 12px; display:grid; gap:2px}
+.sn .n{font-size:12.5px; color:var(--muted); font-weight:600; display:flex; justify-content:space-between; gap:6px}
+.sn .v{font-size:20px; font-weight:650}
+.sn .v span{font-size:14px; color:var(--muted); font-weight:600; margin-left:8px}
+.sn .f{font-size:12px; font-weight:650; color:var(--warn)}
+.sn.bad{border-color:var(--bad)} .sn.bad .f{color:var(--bad)}
+.eq{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px}
+.tile{border:1px solid var(--line); border-radius:12px; padding:12px; display:grid; gap:4px; background:var(--surface); position:relative}
+.tile .tt{display:flex; align-items:center; gap:8px; font-weight:650}
+.tile .ts{font-size:13px; color:var(--muted); font-weight:600}
+.tile.on{border-color:var(--ok); background:var(--ok-bg)} .tile.on .ts{color:var(--ok)}
+.tile.trip{border-color:var(--bad); background:var(--bad-bg)} .tile.trip .ts{color:var(--bad)}
+.tile.wide{grid-column:span 2}
+.bar{height:10px; border-radius:6px; background:var(--surface2); overflow:hidden; margin-top:4px}
+.bar i{display:block; height:100%; width:0; background:var(--accent); transition:width .5s}
+.spin{animation:spin var(--dur,1.4s) linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.glow{color:var(--hot)}
+@keyframes blink{50%{opacity:.25}}
+.blink{animation:blink 1s steps(1) infinite}
+
+/* kontrol */
+.mode{display:grid; gap:4px}
+.mode b{font-size:22px}
+.tg{display:grid; grid-template-columns:1fr 1fr; gap:10px}
+.sw{border:2px solid var(--line); border-radius:14px; background:var(--surface); min-height:104px; padding:12px; text-align:left; display:grid; align-content:space-between; gap:6px; position:relative}
+.sw .nm{display:flex; align-items:center; gap:8px; font-weight:700; font-size:16px}
+.sw .st{font-size:13px; font-weight:650; color:var(--muted)}
+.sw.on{border-color:var(--ok); background:var(--ok-bg)} .sw.on .st{color:var(--ok)}
+.sw.wait{border-style:dashed}
+.sw.off{opacity:.55}
+.sw .bt{display:flex; align-items:center; justify-content:space-between; gap:8px}
+.sw .pill{position:relative; flex:none; width:44px; height:26px; border-radius:13px; background:var(--surface2); border:1px solid var(--line)}
+.sw .pill::after{content:""; position:absolute; top:2px; left:2px; width:20px; height:20px; border-radius:50%; background:var(--muted); transition:transform .2s}
+.sw.on .pill{background:var(--ok); border-color:var(--ok)} .sw.on .pill::after{transform:translateX(18px); background:#fff}
+.quick{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px}
+.spd{display:grid; gap:10px}
+.spd .big{font-size:36px; font-weight:650; letter-spacing:-.02em}
+.spd .big small{font-size:15px; color:var(--muted); font-weight:600; margin-left:6px}
+input[type=range]{width:100%; height:40px; accent-color:var(--accent)}
+.presets{display:flex; gap:8px; flex-wrap:wrap}
+.presets .btn{min-height:40px; padding:6px 14px}
+.hint{font-size:13px; color:var(--muted)}
+
+/* setelan */
+.grp{display:grid}
+.grp > p{font-size:13px; color:var(--muted); margin:-4px 0 6px}
+.row{display:flex; align-items:center; justify-content:space-between; gap:10px 14px; padding:12px 0; border-top:1px solid var(--line); flex-wrap:wrap}
+.row:first-of-type{border-top:0}
+.rl{display:grid; gap:2px; min-width:0; flex:1 1 180px}
+.rl b{font-weight:650}
+.rl small{font-size:12px; color:var(--muted)}
+.rl .was{font-size:12.5px; font-style:normal; color:var(--warn); font-weight:650}
+.rl .err{font-size:12.5px; font-style:normal; color:var(--bad); font-weight:650}
+.step{display:flex; align-items:center; gap:6px}
+.sb{width:46px; height:46px; border-radius:12px; border:1px solid var(--line); background:var(--surface2); font-size:22px; font-weight:700; line-height:1}
+.step label{display:flex; align-items:baseline; gap:4px; min-width:92px; justify-content:center; border-bottom:2px solid var(--line); padding:2px 4px}
+.step input{width:62px; border:0; background:transparent; font:650 18px var(--sans); color:var(--ink); text-align:right; font-variant-numeric:tabular-nums; padding:4px 0}
+.step label span{font-size:12px; color:var(--muted); font-weight:600}
+.row.chg .step label{border-color:var(--warn)}
+.row.bad .step label{border-color:var(--bad)}
+.row.sent .rl b::after{content:" menunggu PLC"; font-size:12px; color:var(--info); font-weight:650}
+.seg{display:flex; gap:6px; flex-wrap:wrap}
+.seg button{min-height:40px; padding:6px 14px; border-radius:10px; border:1px solid var(--line); background:var(--surface); font-weight:600}
+.seg button[aria-pressed="true"]{background:var(--accent); border-color:var(--accent); color:var(--on-accent)}
+
+/* riwayat */
+.rng{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px}
+.rng button{min-height:40px; padding:6px 14px; border-radius:10px; border:1px solid var(--line); background:var(--surface); font-weight:600}
+.rng button[aria-pressed="true"]{background:var(--accent); border-color:var(--accent); color:var(--on-accent)}
+#cv{width:100%; height:260px; display:block; touch-action:pan-y}
+#tip{min-height:1.5em; font-size:13px; font-weight:600; margin-top:6px}
+.keys{display:flex; gap:14px; flex-wrap:wrap; font-size:12.5px; color:var(--muted); margin-top:6px}
+.keys b{display:inline-block; width:12px; height:4px; border-radius:2px; margin-right:6px; vertical-align:middle}
+.stats{display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:12px}
+.stats div{background:var(--surface2); border-radius:10px; padding:8px 10px}
+.stats small{display:block; font-size:12px; color:var(--muted)}
+.stats b{font-size:14px}
+.log{list-style:none; margin:0; padding:0; display:grid}
+.log li{display:flex; gap:12px; padding:9px 0; border-top:1px solid var(--line); font-size:14px}
+.log li:first-child{border-top:0}
+.log time{font:12.5px var(--mono); color:var(--muted); min-width:56px; padding-top:1px}
+.log .b{color:var(--bad); font-weight:650} .log .g{color:var(--ok); font-weight:650}
+
+/* dock, nav, modal */
+#dock{position:fixed; left:0; right:0; bottom:calc(var(--nav-h) + env(safe-area-inset-bottom,0px) + 8px); z-index:25; display:grid; gap:6px; justify-items:center; pointer-events:none;
+  padding-left:max(16px,env(safe-area-inset-left,0px)); padding-right:max(16px,env(safe-area-inset-right,0px))}
+#dock > *{pointer-events:auto; width:100%; max-width:760px}
+.toast{border-radius:12px; padding:10px 14px; background:var(--ink); color:var(--bg); font-weight:600; font-size:14px; display:flex; gap:10px; align-items:center; box-shadow:0 4px 18px rgba(0,0,0,.25)}
+.toast.ok{background:var(--ok); color:var(--on-accent)} .toast.bad{background:var(--bad); color:#fff} .toast.warn{background:var(--warn); color:var(--surface)}
+.toast.pend::before{content:""; width:14px; height:14px; border-radius:50%; border:2px solid currentColor; border-right-color:transparent; animation:spin .8s linear infinite; flex:none}
+.applybar{display:flex; align-items:center; justify-content:space-between; gap:10px; background:var(--surface); border:2px solid var(--warn); border-radius:14px; padding:10px 12px; box-shadow:0 4px 18px rgba(0,0,0,.25)}
+.applybar b{font-size:14px}
+.applybar div{display:flex; gap:8px}
+.tabs{position:fixed; left:0; right:0; bottom:0; z-index:26; background:var(--surface); border-top:1px solid var(--line);
+  padding-bottom:env(safe-area-inset-bottom,0px); padding-left:max(0px,env(safe-area-inset-left,0px)); padding-right:max(0px,env(safe-area-inset-right,0px))}
+.tabs ul{list-style:none; margin:0 auto; padding:0; max-width:760px; display:grid; grid-template-columns:repeat(4,1fr)}
+.tabs a{display:grid; justify-items:center; align-content:center; gap:2px; height:var(--nav-h); text-decoration:none; color:var(--muted); font-size:12px; font-weight:650}
+.tabs a .ic{width:24px; height:24px}
+.tabs a[aria-current="page"]{color:var(--accent)}
+.tabs a[aria-current="page"] .ic{stroke-width:2.4}
+.modal{position:fixed; inset:0; z-index:40; background:rgba(0,0,0,.5); display:grid; align-items:end; justify-items:center; padding:16px}
+.sheet{background:var(--surface); border-radius:16px; padding:18px; width:100%; max-width:520px; display:grid; gap:12px; border:1px solid var(--line)}
+.sheet h2{font-size:19px}
+.sheet ul{margin:0; padding-left:18px; font-size:14px; max-height:40vh; overflow:auto}
+.mbtn{display:flex; gap:8px; justify-content:flex-end}
+@media (min-width:640px){ .modal{align-items:center} }
+@media (prefers-reduced-motion:reduce){ .spin,.blink,.toast.pend::before{animation:none} .bar i{transition:none} }
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/><circle cx="12" cy="17" r="1.2"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 4v16h16"/><path d="M8 15l3-4 3 2.5 5-6"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5.5" y="11" width="13" height="9" rx="2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></symbol>
+    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5.5" y="11" width="13" height="9" rx="2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 6.6-1.6"/></symbol>
+    <symbol id="i-fan" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><path d="M12 11.2C9.6 8.6 9.6 5 12 2.6c2.4 2.4 2.4 6 0 8.6z"/><path d="M12 11.2C9.6 8.6 9.6 5 12 2.6c2.4 2.4 2.4 6 0 8.6z" transform="rotate(90 12 12)"/><path d="M12 11.2C9.6 8.6 9.6 5 12 2.6c2.4 2.4 2.4 6 0 8.6z" transform="rotate(180 12 12)"/><path d="M12 11.2C9.6 8.6 9.6 5 12 2.6c2.4 2.4 2.4 6 0 8.6z" transform="rotate(270 12 12)"/><circle cx="12" cy="12" r="1.8"/></g></symbol>
+    <symbol id="i-heat" viewBox="0 0 24 24"><path d="M7 4c-2 3 2 4 0 8s2 4 0 8"/><path d="M12 4c-2 3 2 4 0 8s2 4 0 8"/><path d="M17 4c-2 3 2 4 0 8s2 4 0 8"/></symbol>
+    <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 3c3.6 4.6 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 2.4-6.4 6-11z"/></symbol>
+    <symbol id="i-inv" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M6 12c2-5 4-5 6 0s4 5 6 0"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0-6 6v4l-2 3h16l-2-3V9a6 6 0 0 0-6-6z"/><path d="M10 19a2 2 0 0 0 4 0"/></symbol>
+  </defs>
+</svg>
+
+<div class="wrap">
+  <header class="top">
+    <div class="top-in">
+      <div class="brand">
+        <span class="logo"><svg class="ic" aria-hidden="true"><use href="#i-gauge"/></svg></span>
+        <div><h1>Kandang Ayam</h1><p id="clock" class="num">menghubungkan...</p></div>
+      </div>
+      <div class="chips">
+        <span class="chip" id="chPlc"><i class="dot"></i><span>PLC</span></span>
+        <span class="chip" id="chMode"><i class="dot"></i><span>-</span></span>
+        <button class="chip lockbtn" id="lockBtn" type="button" aria-label="Kunci layar"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg><span id="lockTxt">Terkunci</span></button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div id="demoBar" class="banner info demo" hidden></div>
+    <div id="offline" class="banner bad" hidden>Tidak ada data dari ESP32. Kandang tetap dikendalikan PLC. Periksa internet HP atau Wi-Fi kandang.</div>
+    <div id="stale" class="banner warn" hidden>PLC tidak merespons. Angka di layar adalah nilai terakhir.<small>Kandang tetap dikendalikan PLC, hanya tampilan ini yang terputus.</small></div>
+
+    <section id="p-pantau" class="panel" aria-label="Pantau">
+      <div id="alarmBox" class="banner bad alarm" hidden>
+        <div style="display:flex;gap:8px;align-items:center"><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg><span id="alarmTitle">ALARM</span></div>
+        <ul id="alarmList"></ul>
+        <div class="acts"><button class="btn" id="btnMute" type="button">Bisukan buzzer</button><button class="btn danger" id="btnResetOl" type="button" hidden>Reset overload</button></div>
+      </div>
+
+      <div class="card">
+        <div class="hero" id="hero">
+          <div class="read"><div class="lab">Suhu rata-rata</div><div class="big"><span id="vT">--.-</span><small>°C</small></div><span class="state" id="stT">-</span></div>
+          <div class="read"><div class="lab">Kelembapan</div><div class="big"><span id="vH">--.-</span><small>%</small></div><span class="state" id="stH">-</span></div>
+        </div>
+        <p class="sum" id="sum">Menunggu data...</p>
+      </div>
+
+      <div class="card scale">
+        <h2>Posisi suhu terhadap titik kendali</h2>
+        <svg id="scale" viewBox="0 0 360 92" role="img" aria-label="Skala suhu"></svg>
+        <div class="legend"><span><b class="num">H</b> heater menyala</span><span><b class="num">1-4</b> kipas mulai</span><span><b class="num">100%</b> kecepatan penuh</span><span><b class="num" style="color:var(--bad)">!</b> batas alarm</span></div>
+      </div>
+
+      <div class="card">
+        <h2>Empat sensor</h2>
+        <div class="sens" id="sens"></div>
+      </div>
+
+      <div class="card">
+        <h2>Peralatan</h2>
+        <div class="eq" id="eq"></div>
+      </div>
+    </section>
+
+    <section id="p-kontrol" class="panel" aria-label="Kontrol" hidden>
+      <div class="card mode" id="modeCard"></div>
+      <div class="card">
+        <h2>Tombol manual</h2>
+        <div class="tg" id="tg"></div>
+        <div class="quick"><button class="btn" id="allOn" type="button">Semua kipas ON</button><button class="btn" id="allOff" type="button">Semua mati</button></div>
+        <p class="hint" style="margin-top:10px">Heater tidak bisa menyala bersamaan dengan kipas. Pompa cooling pad hanya jalan bila ada kipas yang berputar.</p>
+      </div>
+      <div class="card spd">
+        <h2>Kecepatan kipas (mode manual)</h2>
+        <div class="big"><span id="spdV">50</span><small id="spdHz">%</small></div>
+        <input type="range" id="spdR" min="0" max="100" step="5" value="50" aria-label="Kecepatan kipas manual">
+        <div class="presets" id="presets"></div>
+        <button class="btn primary" id="spdApply" type="button">Kirim kecepatan ke PLC</button>
+      </div>
+      <div class="card">
+        <h2>Alarm</h2>
+        <div class="quick" style="margin-top:0"><button class="btn" id="btnMute2" type="button">Bisukan buzzer</button><button class="btn" id="btnResetOl2" type="button">Reset overload</button></div>
+        <p class="hint" style="margin-top:10px">Reset overload hanya setelah penyebabnya diperiksa di lapangan: kipas macet, kabel, atau debu.</p>
+      </div>
+    </section>
+
+    <section id="p-setelan" class="panel" aria-label="Setelan" hidden>
+      <div class="banner info" id="setLockMsg">Setelan terkunci. Tahan tombol kunci di atas selama sekitar satu detik untuk membuka.</div>
+      <div id="setList" class="panel"></div>
+      <div class="card">
+        <h2>Tampilan</h2>
+        <div class="seg" id="themeSeg"><button type="button" data-t="auto" aria-pressed="true">Otomatis</button><button type="button" data-t="light" aria-pressed="false">Terang</button><button type="button" data-t="dark" aria-pressed="false">Gelap</button></div>
+      </div>
+    </section>
+
+    <section id="p-riwayat" class="panel" aria-label="Riwayat" hidden>
+      <div class="card">
+        <h2>Grafik suhu dan kelembapan</h2>
+        <div class="rng" id="rng"><button type="button" data-h="6" aria-pressed="false">6 jam</button><button type="button" data-h="12" aria-pressed="false">12 jam</button><button type="button" data-h="24" aria-pressed="true">24 jam</button><button type="button" data-h="48" aria-pressed="false">48 jam</button></div>
+        <canvas id="cv" aria-label="Grafik riwayat"></canvas>
+        <div id="tip">Sentuh grafik untuk melihat nilai.</div>
+        <div class="keys"><span><b style="background:var(--hot)"></b>Suhu (°C)</span><span><b style="background:var(--info)"></b>Kelembapan (%)</span><span><b style="background:var(--muted)"></b>Garis putus: titik kipas 1 dan alarm</span></div>
+        <div class="stats" id="stats"></div>
+      </div>
+      <div class="card">
+        <h2>Catatan kejadian</h2>
+        <ul class="log" id="log"><li>Belum ada kejadian.</li></ul>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="dock" aria-live="polite"><div class="applybar" id="applyBar" hidden><b id="applyTxt"></b><div><button class="btn ghost" id="applyNo" type="button">Batal</button><button class="btn primary" id="applyYes" type="button">Terapkan</button></div></div><div id="toasts" style="display:grid;gap:6px"></div></div>
+
+<nav class="tabs" aria-label="Halaman">
+  <ul>
+    <li><a href="#pantau" data-tab="pantau"><svg class="ic" aria-hidden="true"><use href="#i-gauge"/></svg>Pantau</a></li>
+    <li><a href="#kontrol" data-tab="kontrol"><svg class="ic" aria-hidden="true"><use href="#i-power"/></svg>Kontrol</a></li>
+    <li><a href="#setelan" data-tab="setelan"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg>Setelan</a></li>
+    <li><a href="#riwayat" data-tab="riwayat"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg>Riwayat</a></li>
+  </ul>
+</nav>
+
+<div id="modal" class="modal" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mTitle"><h2 id="mTitle"></h2><div id="mBody"></div><div class="mbtn"><button class="btn ghost" id="mNo" type="button">Batal</button><button class="btn primary" id="mYes" type="button">OK</button></div></div></div>
+
+<script>
+(()=>{
+'use strict';
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const DEMO=false;
+const SPD=[{"c":"D200","n":"Kipas 1 mulai","g":"kipas","k":"T","mn":150,"mx":400,"df":270,"h":"kipas pertama menyala"},{"c":"D201","n":"Kipas 2 mulai","g":"kipas","k":"T","mn":150,"mx":400,"df":285,"h":"kipas kedua menyala"},{"c":"D202","n":"Kipas 3 mulai","g":"kipas","k":"T","mn":150,"mx":400,"df":300,"h":"kipas ketiga menyala"},{"c":"D203","n":"Kipas 4 mulai","g":"kipas","k":"T","mn":150,"mx":400,"df":315,"h":"kipas keempat menyala"},{"c":"D204","n":"Selisih mati","g":"kipas","k":"T","mn":5,"mx":50,"df":10,"h":"histeresis kipas dan pad"},{"c":"D205","n":"Suhu kecepatan penuh","g":"speed","k":"T","mn":200,"mx":450,"df":330,"h":"inverter 100% di suhu ini"},{"c":"D206","n":"Kecepatan minimum","g":"speed","k":"P","mn":400,"mx":3000,"df":1600,"h":"saat kipas 1 baru menyala"},{"c":"D207","n":"Heater menyala di bawah","g":"heater","k":"T","mn":150,"mx":350,"df":240,"h":"batas suhu dingin"},{"c":"D208","n":"Lebar band heater","g":"heater","k":"T","mn":5,"mx":50,"df":20,"h":"heater mati di batas + band"},{"c":"D209","n":"Kelembapan maksimum pad","g":"pad","k":"H","mn":400,"mx":900,"df":750,"h":"pad berhenti bila sudah selembap ini"},{"c":"D210","n":"Pad mulai di atas","g":"pad","k":"T","mn":250,"mx":400,"df":300,"h":"suhu mulai membasahi pad"},{"c":"D211","n":"Selisih mati kelembapan","g":"pad","k":"H","mn":10,"mx":100,"df":50,"h":"pad baru mulai di bawah batas dikurangi ini"},{"c":"D212","n":"Alarm suhu tinggi","g":"alarm","k":"T","mn":300,"mx":450,"df":350,"h":"buzzer bila suhu di atas ini"},{"c":"D213","n":"Alarm suhu rendah","g":"alarm","k":"T","mn":100,"mx":300,"df":200,"h":"buzzer bila suhu di bawah ini"},{"c":"D214","n":"Tunda alarm","g":"alarm","k":"S","mn":50,"mx":6000,"df":100,"h":"lama suhu di luar batas sebelum bunyi"},{"c":"D215","n":"Kecepatan manual","g":"speed","k":"P","mn":0,"mx":4000,"df":2000,"h":"dipakai di mode MANUAL"},{"c":"D216","n":"Kecepatan saat sensor gagal","g":"speed","k":"P","mn":1000,"mx":4000,"df":2400,"h":"mode aman bila sensor putus"}];
+const KIND={T:{mul:10,step:5,unit:'°C',dp:1},H:{mul:10,step:10,unit:'%RH',dp:1},P:{mul:40,step:200,unit:'%',dp:0},S:{mul:10,step:50,unit:'detik',dp:0}};
+const GROUPS=[
+  ['kipas','Kipas','Titik suhu tempat tiap kipas mulai menyala. Kipas mati lagi saat suhu turun sejauh selisih mati di bawah titik mulainya.'],
+  ['speed','Kecepatan inverter','Kecepatan naik mulus dari minimum di suhu Kipas 1 sampai 100% di suhu kecepatan penuh.'],
+  ['heater','Heater','Heater hanya menyala saat tidak ada kipas yang jalan.'],
+  ['pad','Cooling pad','Pad dibasahi saat panas dan udara masih cukup kering.'],
+  ['alarm','Alarm','Buzzer berbunyi bila suhu melewati batas selama waktu tunda.']
+];
+const MODE_TXT=['E-STOP','AUTO','MANUAL','OFF'];
+const AC_TXT=['Emergency stop ditekan','Inverter fault','Suhu terlalu tinggi','Suhu terlalu rendah','Sensor tidak terbaca','Kipas 1 overload','Kipas 2 overload','Kipas 3 overload','Kipas 4 overload'];
+const BTN=[['Kipas 1','fan'],['Kipas 2','fan'],['Kipas 3','fan'],['Kipas 4','fan'],['Heater','heat'],['Cooling pad','drop']];
+let S=null, connected=false, firstOk=false;
+const ico=(id,cls='')=>`<svg class="ic ${cls}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const setText=(el,t)=>{ if(el.textContent!==t) el.textContent=t; };
+const f1=v=>(v/10).toFixed(1);
+const two=n=>String(n).padStart(2,'0');
+const wib=ts=>{const d=new Date((ts+25200)*1000);return two(d.getUTCHours())+':'+two(d.getUTCMinutes());};
+const wibS=ts=>wib(ts)+':'+two(new Date((ts+25200)*1000).getUTCSeconds());
+const dm=ts=>{const d=new Date((ts+25200)*1000);return d.getUTCDate()+'/'+(d.getUTCMonth()+1);};
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+
+/* ---------- API ---------- */
+async function api(path,opt){
+  if(DEMO) return Demo.handle(path,opt||{});
+  if(window.REMOTE) return Remote.handle(path,opt||{});
+  const r=await fetch(path,Object.assign({cache:'no-store'},opt||{}));
+  let j=null; try{ j=await r.json(); }catch(e){}
+  if(!r.ok && !(j&&j.err)) throw new Error('http '+r.status);
+  return j||{};
+}
+
+/* ---------- kunci layar ---------- */
+let unlockedUntil=0; const UNLOCK_MS=90000;
+const isOpen=()=>Date.now()<unlockedUntil;
+function touch(){ if(isOpen()) unlockedUntil=Date.now()+UNLOCK_MS; }
+function needOpen(){ if(isOpen()){touch();return true;} notify('Terkunci. Tahan tombol kunci di bagian atas untuk membuka.','warn'); return false; }
+function renderLock(){
+  const open=isOpen(), b=$('#lockBtn');
+  b.classList.toggle('open',open);
+  b.innerHTML=ico(open?'unlock':'lock')+'<span>'+(open?'Terbuka '+Math.max(0,Math.ceil((unlockedUntil-Date.now())/1000))+' dtk':'Terkunci')+'</span>';
+  b.setAttribute('aria-label',open?'Kunci sekarang':'Tahan untuk membuka kunci');
+  $('#setLockMsg').hidden=open;
+}
+(()=>{
+  const b=$('#lockBtn'); let tm=0;
+  const stop=()=>{clearTimeout(tm);b.classList.remove('holding');};
+  b.addEventListener('pointerdown',e=>{ if(isOpen()) return; b.classList.add('holding'); tm=setTimeout(()=>{stop();unlockedUntil=Date.now()+UNLOCK_MS;renderLock();notify('Kunci dibuka selama 90 detik.','ok');renderAll();},700); });
+  ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,stop));
+  b.addEventListener('click',e=>{ if(isOpen()){unlockedUntil=0;renderLock();renderAll();} else if(e.detail===0){unlockedUntil=Date.now()+UNLOCK_MS;renderLock();renderAll();} });
+  b.addEventListener('contextmenu',e=>e.preventDefault());
+})();
+
+/* ---------- toast dan perintah tertunda ---------- */
+const toasts=[], pend=new Map();
+function notify(text,kind='info',ms=3500){ toasts.push({text,kind,exp:Date.now()+ms}); while(toasts.length>3) toasts.shift(); renderDock(); }
+function renderDock(){
+  const now=Date.now(); for(let i=toasts.length-1;i>=0;i--) if(toasts[i].exp<now) toasts.splice(i,1);
+  let h=''; for(const p of pend.values()) h+=`<div class="toast pend">${p.label}: menunggu PLC</div>`;
+  for(const t of toasts) h+=`<div class="toast ${t.kind}">${t.text}</div>`;
+  const box=$('#toasts'); if(box.innerHTML!==h) box.innerHTML=h;
+}
+function track(id,label){ pend.set(id,{label,t:Date.now()}); renderDock(); }
+function settle(s){
+  for(const [id,p] of [...pend]){
+    if(s.cd>=id){ pend.delete(id); notify(p.label+': diterima PLC','ok'); }
+    else if(s.cf>=id||Date.now()-p.t>30000){ pend.delete(id); notify(p.label+': PLC tidak menanggapi','bad',6000); }
+  }
+}
+async function send(path,label){
+  try{
+    const r=await api(path,{method:'POST'});
+    if(r.ok&&r.id){ track(r.id,label); return true; }
+    notify(r.err||'Perintah ditolak','bad',5000);
+  }catch(e){ notify('Gagal mengirim. Cek koneksi ke ESP32.','bad',5000); }
+  return false;
+}
+function confirmBox(title,html,okText,danger){
+  return new Promise(res=>{
+    $('#mTitle').textContent=title; $('#mBody').innerHTML=html;
+    const y=$('#mYes'); y.textContent=okText||'OK'; y.className='btn '+(danger?'danger':'primary');
+    $('#modal').hidden=false; y.focus();
+    const done=v=>{ $('#modal').hidden=true; y.onclick=null; $('#mNo').onclick=null; res(v); };
+    y.onclick=()=>done(true); $('#mNo').onclick=()=>done(false);
+  });
+}
+
+/* ---------- tab ---------- */
+const TABS=['pantau','kontrol','setelan','riwayat'];
+function route(){
+  let t=(location.hash||'').slice(1); if(!TABS.includes(t)) t='pantau';
+  TABS.forEach(n=>{ $('#p-'+n).hidden=n!==t; });
+  $$('.tabs a').forEach(a=>{ if(a.dataset.tab===t) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current'); });
+  if(t==='riwayat'){ loadHist(); loadLog(); }
+  window.scrollTo(0,0);
+}
+window.addEventListener('hashchange',route);
+
+/* ---------- Pantau ---------- */
+function tempState(s){
+  if(!s.ok) return ['Belum ada data','info'];
+  const sp=s.sp,t=s.t;
+  if(t>=sp[12]) return ['Sangat panas','bad'];
+  if(t<=sp[13]) return ['Terlalu dingin','bad'];
+  if(t>=sp[5]) return ['Panas, kipas penuh','warn'];
+  if(t>=sp[0]) return ['Hangat, kipas bekerja','ok'];
+  if(t<sp[7]) return ['Dingin, heater bekerja','info'];
+  return ['Nyaman','ok'];
+}
+function humState(s){ if(!s.ok) return ['Belum ada data','info']; return s.h>=s.sp[9]?['Lembap tinggi','warn']:s.h<400?['Sangat kering','warn']:['Normal','ok']; }
+function pct(s){ return Math.round(s.spd/40); }
+function fanCount(s){ return (s.y&1)+(s.y>>1&1)+(s.y>>2&1)+(s.y>>3&1); }
+function summary(s){
+  if(!s.ok) return 'PLC tidak terhubung.';
+  if(s.mode===0) return 'Emergency stop aktif. Semua beban mati.';
+  if(s.mode===3) return 'Selector panel di posisi tengah. Semua beban mati.';
+  if(s.ac){ for(let i=0;i<9;i++) if(s.ac>>i&1) return 'Perlu perhatian: '+AC_TXT[i].toLowerCase()+'.'; }
+  const n=fanCount(s), parts=[];
+  parts.push(n?`${n} dari 4 kipas jalan, kecepatan ${pct(s)}%`:'Semua kipas mati');
+  if(s.y&16) parts.push('heater menyala');
+  if(s.y&32) parts.push('cooling pad basah');
+  return 'Mode '+MODE_TXT[s.mode]+'. '+parts.join(', ')+'.';
+}
+let scaleKey='';
+function drawScale(s){
+  const sp=s.sp, T=s.t/10, f=i=>sp[i]/10;
+  const key=[s.t,sp.join()].join('|'); if(key===scaleKey) return; scaleKey=key;
+  const lo=Math.floor(Math.min(f(13)-2,T-1,18)), hi=Math.ceil(Math.max(f(12)+2,T+1,38));
+  const W=360,L=14,R=14,x=v=>L+(Math.min(hi,Math.max(lo,v))-lo)/(hi-lo)*(W-L-R);
+  const zones=[[lo,f(13),'z-bad'],[f(13),f(7),'z-cold'],[f(7),f(0),'z-ok'],[f(0),f(5),'z-fan'],[f(5),f(12),'z-hot'],[f(12),hi,'z-bad']];
+  let g=`<defs><clipPath id="scc"><rect x="${L}" y="36" width="${W-L-R}" height="14" rx="7"/></clipPath></defs><g clip-path="url(#scc)">`;
+  for(const [a,b,c] of zones){ const w=x(b)-x(a); if(w>0) g+=`<rect class="${c}" x="${x(a).toFixed(1)}" y="36" width="${w.toFixed(1)}" height="14"/>`; }
+  g+='</g>';
+  const tick=(v,lab,cls,row)=>`<line x1="${x(v).toFixed(1)}" x2="${x(v).toFixed(1)}" y1="34" y2="52" stroke="${cls==='b'?'var(--bad)':cls==='i'?'var(--info)':'var(--ink)'}" stroke-width="1.6"/><text class="tx ${cls}" x="${x(v).toFixed(1)}" y="${row}">${lab}</text>`;
+  g+=tick(f(7),'H','i',66);
+  for(let i=0;i<4;i++) g+=tick(f(i),String(i+1),'g',66);
+  g+=tick(f(5),'100%','',82)+tick(f(12),'!','b',82)+tick(f(13),'!','b',82);
+  const px=x(T), bx=Math.min(W-26,Math.max(26,px));
+  g+=`<path d="M${(px-6).toFixed(1)} 22L${(px+6).toFixed(1)} 22L${px.toFixed(1)} 33Z" fill="var(--ink)"/><text class="val" x="${bx.toFixed(1)}" y="14">${T.toFixed(1)}°C</text>`;
+  $('#scale').innerHTML=g;
+}
+function renderPantau(s){
+  setText($('#vT'),f1(s.t)); setText($('#vH'),f1(s.h));
+  const [tt,tc]=tempState(s), [hh,hc]=humState(s);
+  const a=$('#stT'),b=$('#stH'); setText(a,tt); a.className='state '+tc; setText(b,hh); b.className='state '+hc;
+  setText($('#sum'),summary(s)); $('#hero').classList.toggle('stale',!s.ok);
+  drawScale(s);
+  // alarm
+  const box=$('#alarmBox'), causes=[]; for(let i=0;i<9;i++) if(s.ac>>i&1) causes.push(AC_TXT[i]);
+  box.hidden=!(s.ok&&(s.al||causes.length));
+  if(!box.hidden){
+    const h=causes.map(c=>'<li>'+c+'</li>').join('')||'<li>Alarm aktif</li>';
+    if($('#alarmList').innerHTML!==h) $('#alarmList').innerHTML=h;
+    $('#btnMute').disabled=!!s.mute; setText($('#btnMute'),s.mute?'Buzzer dibisukan':'Bisukan buzzer');
+    $('#btnResetOl').hidden=!s.ol;
+  }
+  // sensor
+  let h='';
+  for(let i=0;i<4;i++){
+    const bad=(s.tt[i]===0&&s.hh[i]===0)||s.tt[i]<-400||s.tt[i]>900, diff=Math.abs(s.tt[i]-s.t)>20;
+    const flag=bad?'Tidak terbaca':diff?'Selisih besar dari rata-rata':'';
+    h+=`<div class="sn ${bad?'bad':''}"><div class="n"><span>Sensor ${i+1}</span></div><div class="v num">${bad?'--.-':f1(s.tt[i])}°<span>${bad?'--':f1(s.hh[i])}%</span></div><div class="f">${flag}</div></div>`;
+  }
+  if($('#sens').innerHTML!==h) $('#sens').innerHTML=h;
+  // peralatan
+  const dur=(2.4-1.9*Math.min(1,s.spd/4000)).toFixed(2)+'s';
+  let e='';
+  for(let i=0;i<4;i++){
+    const on=s.y>>i&1, tr=s.ol>>i&1;
+    e+=`<div class="tile ${tr?'trip':on?'on':''}"><div class="tt">${ico('fan','fill'+(on?' spin':'')).replace('class="ic','style="--dur:'+dur+'" class="ic')}Kipas ${i+1}</div><div class="ts">${tr?'OVERLOAD':on?'Jalan':'Mati'}</div></div>`;
+  }
+  const run=s.y&64, fault=s.ac&2;
+  e+=`<div class="tile wide ${fault?'trip':run?'on':''}"><div class="tt">${ico('inv')}Inverter</div><div class="ts">${fault?'FAULT':run?`Jalan, ${pct(s)}% (${(pct(s)*0.5).toFixed(0)} Hz)`:'Berhenti'}</div><div class="bar"><i style="width:${run?pct(s):0}%"></i></div></div>`;
+  e+=`<div class="tile ${s.y&16?'on':''}"><div class="tt ${s.y&16?'glow':''}">${ico('heat')}Heater</div><div class="ts">${s.y&16?'Menyala':'Mati'}</div></div>`;
+  e+=`<div class="tile ${s.y&32?'on':''}"><div class="tt">${ico('drop')}Cooling pad</div><div class="ts">${s.y&32?'Pompa jalan':'Mati'}</div></div>`;
+  if($('#eq').innerHTML!==e) $('#eq').innerHTML=e;
+}
+$('#btnMute').onclick=()=>send('/api/mute','Bisukan buzzer');
+$('#btnMute2').onclick=()=>send('/api/mute','Bisukan buzzer');
+async function resetOl(){
+  if(!needOpen()) return;
+  const ok=await confirmBox('Reset overload?','<p>Pastikan kipas yang trip sudah diperiksa: tidak macet, kabel aman, dan tidak ada debu menumpuk. Kipas akan boleh jalan lagi setelah reset.</p>','Reset',true);
+  if(ok) send('/api/resetol','Reset overload');
+}
+$('#btnResetOl').onclick=resetOl; $('#btnResetOl2').onclick=resetOl;
+
+/* ---------- Kontrol ---------- */
+function ctlReason(s){
+  if(!s||!s.ok) return 'PLC tidak terhubung.';
+  if(s.mode===0) return 'Emergency stop aktif.';
+  if(s.mode===1) return 'Mode AUTO. Putar selector di panel ke MANUAL untuk mengoperasikan dari sini.';
+  if(s.mode===3) return 'Selector di tengah. Putar ke MANUAL.';
+  return '';
+}
+function renderKontrol(s){
+  const rs=ctlReason(s), manual=s.ok&&s.mode===2;
+  $('#modeCard').innerHTML=`<span class="hint">Mode saat ini (diatur selector di panel)</span><b>${s.ok?MODE_TXT[s.mode]:'Tidak terhubung'}</b>${rs?`<span class="hint">${rs}</span>`:'<span class="hint">Kendali manual aktif. Perintah diteruskan ke PLC dan baru berlaku setelah PLC menjawab.</span>'}`;
+  let h='';
+  for(let i=0;i<6;i++){
+    const req=s.mb>>i&1, run=i<4?s.y>>i&1:i===4?s.y>>4&1:s.y>>5&1;
+    const tr=i<4&&(s.ol>>i&1);
+    const st=tr?'OVERLOAD':req?(run?'ON, berjalan':'ON, menunggu'):'OFF';
+    h+=`<button type="button" class="sw ${req?'on':''} ${manual?'':'off'}" data-b="${i}" aria-pressed="${req?'true':'false'}"><span class="nm">${ico(BTN[i][1],BTN[i][1]==='fan'?'fill':'')}${BTN[i][0]}</span><span class="bt"><span class="st">${st}</span><span class="pill"></span></span></button>`;
+  }
+  if($('#tg').innerHTML!==h) $('#tg').innerHTML=h;
+  const cur=Math.round(s.sp[15]/40);
+  if(!spdDirty) { $('#spdR').value=cur; updSpd(); }
+}
+let spdDirty=false;
+function updSpd(){ const v=+$('#spdR').value; setText($('#spdV'),String(v)); setText($('#spdHz'),'% · '+(v*0.5).toFixed(1).replace('.0','')+' Hz'); }
+$('#spdR').addEventListener('input',()=>{spdDirty=true;updSpd();});
+$('#presets').innerHTML=[25,50,75,100].map(v=>`<button type="button" class="btn" data-p="${v}">${v}%</button>`).join('');
+$('#presets').addEventListener('click',e=>{ const b=e.target.closest('[data-p]'); if(!b) return; $('#spdR').value=b.dataset.p; spdDirty=true; updSpd(); });
+$('#spdApply').onclick=async()=>{
+  if(!needOpen()) return;
+  const v=+$('#spdR').value;
+  if(await send('/api/sp?k=15&v='+(v*40),'Kecepatan manual '+v+'%')) spdDirty=false;
+};
+function needManual(){ const r=ctlReason(S); if(r){ notify(r,'warn',5000); return false; } return true; }
+$('#tg').addEventListener('click',e=>{
+  const b=e.target.closest('[data-b]'); if(!b||!S) return;
+  if(!needManual()||!needOpen()) return;
+  const i=+b.dataset.b, on=!(S.mb>>i&1);
+  if(i===4&&on&&(S.mb&15)){ notify('Matikan semua kipas dulu sebelum menyalakan heater.','warn',4500); return; }
+  send('/api/manual?k='+i+'&v='+(on?1:0),BTN[i][0]+' '+(on?'ON':'OFF'));
+});
+$('#allOn').onclick=()=>{ if(needManual()&&needOpen()) send('/api/manual?mask=15','Semua kipas ON'); };
+$('#allOff').onclick=()=>{ if(needManual()&&needOpen()) send('/api/manual?mask=0','Semua mati'); };
+
+/* ---------- Setelan ---------- */
+let draft={}, sent={};
+const val=k=>draft[k]!==undefined?draft[k]:S.sp[k];
+const disp=(k,raw)=>{const K=KIND[SPD[k].k]; return (raw/K.mul).toFixed(K.dp);};
+function validate(){
+  const v=k=>val(k), e=[];
+  const add=(ks,m)=>e.push({ks,m});
+  if(!(v(0)<v(1)&&v(1)<v(2)&&v(2)<v(3))) add([0,1,2,3],'Titik mulai kipas harus naik berurutan: Kipas 1 < 2 < 3 < 4.');
+  const gap=Math.min(v(1)-v(0),v(2)-v(1),v(3)-v(2));
+  if(v(4)>=gap) add([4],'Selisih mati harus lebih kecil dari jarak antar kipas ('+(gap/10).toFixed(1)+' °C).');
+  if(v(5)<=v(0)) add([5],'Suhu kecepatan penuh harus di atas titik mulai Kipas 1.');
+  if(v(12)<=v(5)) add([12],'Alarm suhu tinggi harus di atas suhu kecepatan penuh.');
+  if(v(13)>=v(7)) add([13],'Alarm suhu rendah harus di bawah batas heater.');
+  if(v(7)+v(8)>=v(0)) add([7,8],'Heater harus sudah mati sebelum Kipas 1 mulai: batas + lebar band harus lebih kecil dari titik Kipas 1.');
+  return e;
+}
+function buildSet(){
+  let h='';
+  for(const [g,title,desc] of GROUPS){
+    h+=`<div class="card grp"><h2>${title}</h2><p>${desc}</p>`;
+    SPD.forEach((d,k)=>{ if(d.g!==g) return; const K=KIND[d.k];
+      h+=`<div class="row" data-k="${k}"><div class="rl"><b>${d.n}</b><small>${d.c} · ${d.h}</small><em class="was" hidden></em><em class="err" hidden></em></div><div class="step"><button class="sb" type="button" data-d="-1" aria-label="Kurangi ${d.n}">−</button><label><input type="text" inputmode="decimal" aria-label="${d.n}"><span>${K.unit}</span></label><button class="sb" type="button" data-d="1" aria-label="Tambah ${d.n}">+</button></div></div>`;
+    });
+    h+='</div>';
+  }
+  $('#setList').innerHTML=h;
+}
+function renderSetelan(s){
+  for(const k of Object.keys(draft)) if(draft[k]===s.sp[k]) delete draft[k];
+  for(const k of Object.keys(sent)) if(s.sp[k]===sent[k]||draft[k]!==undefined&&draft[k]!==sent[k]) delete sent[k];
+  const errs=validate(), bad=new Set(), msg={};
+  errs.forEach(x=>x.ks.forEach(k=>{bad.add(k);msg[k]=x.m;}));
+  $$('#setList .row').forEach(r=>{
+    const k=+r.dataset.k, inp=$('input',r), chg=draft[k]!==undefined;
+    if(document.activeElement!==inp) inp.value=disp(k,val(k));
+    r.classList.toggle('chg',chg); r.classList.toggle('bad',bad.has(k)); r.classList.toggle('sent',sent[k]!==undefined&&!chg);
+    const w=$('.was',r); w.hidden=!chg; if(chg) w.textContent='Sebelumnya '+disp(k,s.sp[k])+' '+KIND[SPD[k].k].unit;
+    const er=$('.err',r); er.hidden=!bad.has(k); if(bad.has(k)) er.textContent=msg[k];
+  });
+  const n=Object.keys(draft).length;
+  $('#applyBar').hidden=!n; document.body.classList.toggle('has-apply',n>0); if(n){ setText($('#applyTxt'),n+' perubahan belum dikirim'); $('#applyYes').disabled=errs.length>0; }
+}
+function setVal(k,raw){
+  const d=SPD[k]; raw=Math.round(raw); raw=Math.max(d.mn,Math.min(d.mx,raw));
+  if(raw===S.sp[k]) delete draft[k]; else draft[k]=raw;
+  delete sent[k]; renderSetelan(S);
+}
+$('#setList').addEventListener('click',e=>{
+  const b=e.target.closest('.sb'); if(!b||!S) return;
+  if(!needOpen()) return;
+  const k=+b.closest('.row').dataset.k, K=KIND[SPD[k].k];
+  setVal(k,val(k)+(+b.dataset.d)*K.step);
+});
+$('#setList').addEventListener('change',e=>{
+  const inp=e.target.closest('input'); if(!inp||!S) return;
+  const k=+inp.closest('.row').dataset.k, K=KIND[SPD[k].k];
+  if(!isOpen()){ needOpen(); inp.value=disp(k,val(k)); return; }
+  const x=parseFloat(String(inp.value).replace(',','.'));
+  if(isNaN(x)){ inp.value=disp(k,val(k)); return; }
+  touch(); setVal(k,Math.round(x*K.mul/K.step)*K.step);
+});
+$('#setList').addEventListener('focusin',e=>{ if(e.target.matches('input')&&!isOpen()){ e.target.blur(); needOpen(); } });
+$('#applyNo').onclick=()=>{ draft={}; renderSetelan(S); };
+$('#applyYes').onclick=async()=>{
+  if(!needOpen()) return;
+  const ks=Object.keys(draft).map(Number).sort((a,b)=>a-b);
+  if(validate().length) return;
+  const li=ks.map(k=>`<li>${SPD[k].n}: ${disp(k,S.sp[k])} → <b>${disp(k,draft[k])}</b> ${KIND[SPD[k].k].unit}</li>`).join('');
+  const ok=await confirmBox('Kirim '+ks.length+' perubahan ke PLC?','<ul>'+li+'</ul><p class="hint">PLC memproses satu perubahan setiap beberapa detik.</p>','Terapkan');
+  if(!ok) return;
+  for(const k of ks){
+    const raw=draft[k];
+    if(await send('/api/sp?k='+k+'&v='+raw,SPD[k].n)) sent[k]=raw; else break;
+  }
+  renderSetelan(S);
+};
+$('#themeSeg').addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; setTheme(b.dataset.t); store.set('theme',b.dataset.t); });
+function setTheme(t){
+  const r=document.documentElement; if(t==='auto') r.removeAttribute('data-theme'); else r.setAttribute('data-theme',t);
+  $$('#themeSeg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t?'true':'false'));
+  scaleKey=''; if(S) renderAll(); drawChart();
+}
+
+/* ---------- Riwayat ---------- */
+let HIST=[], RANGE=24, VP=[];
+const cssv=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+async function loadHist(){ try{ const j=await api('/api/hist'); HIST=j.p||[]; drawChart(); }catch(e){} }
+const EVT={1:()=>['PLC tersambung','g'],2:()=>['PLC terputus','b'],3:a=>['Selector ke '+MODE_TXT[a]||'-',''],4:a=>['Alarm: '+AC_TXT[a],'b'],5:a=>['Alarm selesai: '+AC_TXT[a],'g'],
+  6:a=>['Perintah diterima PLC: '+cmdName(a),''],7:a=>['Perintah gagal: '+cmdName(a),'b'],8:()=>['ESP32 menyala',''] };
+function cmdName(c){ return c===10?'tombol manual':c===20?'reset overload':c===21?'bisukan buzzer':(SPD[c-100]?SPD[c-100].n:'kode '+c); }
+async function loadLog(){
+  try{
+    const j=await api('/api/log'), e=(j.e||[]).slice().reverse();
+    $('#log').innerHTML=e.length?e.map(([ts,c,a])=>{ const [t,cls]=(EVT[c]||(()=>['Kejadian '+c,'']))(a); return `<li><time>${ts?dm(ts)+' '+wib(ts):'--:--'}</time><span class="${cls}">${t}</span></li>`; }).join(''):'<li>Belum ada kejadian.</li>';
+  }catch(e){}
+}
+$('#rng').addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; RANGE=+b.dataset.h; $$('#rng button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false')); drawChart(); });
+function nice(a,b){ if(b-a<2){const m=(a+b)/2;a=m-1;b=m+1;} const p=(b-a)*.12; return [Math.floor(a-p),Math.ceil(b+p)]; }
+function drawChart(){
+  const c=$('#cv'); if(!c||c.offsetParent===null) return;
+  const dpr=window.devicePixelRatio||1, W=c.clientWidth, HT=c.clientHeight; if(!W) return;
+  c.width=W*dpr; c.height=HT*dpr; const g=c.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,HT);
+  const ink=cssv('--ink'),mut=cssv('--muted'),line=cssv('--line'),hot=cssv('--hot'),info=cssv('--info'),bad=cssv('--bad');
+  g.font='11px '+cssv('--sans');
+  let pts=HIST; VP=[];
+  if(pts.length){ const last=pts[pts.length-1][0]; pts=pts.filter(p=>p[0]>=last-RANGE*3600); }
+  if(!pts.length){ g.fillStyle=mut; g.textAlign='center'; g.fillText('Belum ada data. Titik pertama muncul setiap 30 menit.',W/2,HT/2); $('#stats').innerHTML=''; return; }
+  const L=38,R=36,T=10,B=24,pw=W-L-R,ph=HT-T-B;
+  const t1=pts[pts.length-1][0], t0=Math.min(pts[0][0],t1-RANGE*3600+1);
+  const tv=pts.map(p=>p[1]/10), hv=pts.map(p=>p[2]/10);
+  let tmin=Math.min(...tv), tmax=Math.max(...tv);
+  const lines=[]; if(S){ const a=S.sp[0]/10, hi=S.sp[12]/10, lo=S.sp[13]/10;
+    if(a>tmin-2&&a<tmax+2){lines.push([a,mut]);tmin=Math.min(tmin,a);tmax=Math.max(tmax,a);}
+    if(hi<tmax+2){lines.push([hi,bad]);tmax=Math.max(tmax,hi);} if(lo>tmin-2){lines.push([lo,bad]);tmin=Math.min(tmin,lo);} }
+  const ts=nice(tmin,tmax), hs=nice(Math.min(...hv),Math.max(...hv));
+  const X=t=>L+(t-t0)/(t1-t0||1)*pw, Yt=v=>T+ph-(v-ts[0])/(ts[1]-ts[0])*ph, Yh=v=>T+ph-(v-hs[0])/(hs[1]-hs[0])*ph;
+  g.lineWidth=1; g.textAlign='right';
+  for(let i=0;i<=4;i++){
+    const y=T+ph*i/4; g.strokeStyle=line; g.beginPath(); g.moveTo(L,y); g.lineTo(L+pw,y); g.stroke();
+    g.fillStyle=hot; g.textAlign='right'; g.fillText((ts[1]-(ts[1]-ts[0])*i/4).toFixed(1),L-5,y+4);
+    g.fillStyle=info; g.textAlign='left'; g.fillText((hs[1]-(hs[1]-hs[0])*i/4).toFixed(0),L+pw+5,y+4);
+  }
+  g.setLineDash([5,4]); g.lineWidth=1.2;
+  for(const [v,col] of lines){ g.strokeStyle=col; g.beginPath(); g.moveTo(L,Yt(v)); g.lineTo(L+pw,Yt(v)); g.stroke(); }
+  g.setLineDash([]);
+  g.fillStyle=mut; g.textAlign='center';
+  for(let i=0;i<5;i++){ const t=t0+(t1-t0)*i/4; g.fillText((RANGE>24?dm(t)+' ':'')+wib(t),Math.min(W-18,Math.max(18,X(t))),HT-7); }
+  const grad=g.createLinearGradient(0,T,0,T+ph); grad.addColorStop(0,hot+'55'); grad.addColorStop(1,hot+'00');
+  g.beginPath(); pts.forEach((p,i)=>{ const x=X(p[0]),y=Yt(tv[i]); i?g.lineTo(x,y):g.moveTo(x,y); }); g.lineTo(X(pts[pts.length-1][0]),T+ph); g.lineTo(X(pts[0][0]),T+ph); g.closePath(); g.fillStyle=grad; g.fill();
+  const ln=(vals,Y,col)=>{ g.strokeStyle=col; g.lineWidth=2.2; g.lineJoin='round'; g.beginPath(); pts.forEach((p,i)=>{ const x=X(p[0]),y=Y(vals[i]); i?g.lineTo(x,y):g.moveTo(x,y); }); g.stroke(); if(pts.length<=60){ g.fillStyle=col; pts.forEach((p,i)=>{ g.beginPath(); g.arc(X(p[0]),Y(vals[i]),2.4,0,7); g.fill(); }); } };
+  ln(hv,Yh,info); ln(tv,Yt,hot);
+  pts.forEach((p,i)=>VP.push({x:X(p[0]),p,i,yt:Yt(tv[i]),yh:Yh(hv[i])}));
+  if(hover!==null){ const v=VP.reduce((a,b)=>Math.abs(b.x-hover)<Math.abs(a.x-hover)?b:a); g.strokeStyle=ink; g.lineWidth=1; g.beginPath(); g.moveTo(v.x,T); g.lineTo(v.x,T+ph); g.stroke();
+    [[v.yt,hot],[v.yh,info]].forEach(([y,col])=>{ g.fillStyle=col; g.strokeStyle=cssv('--surface'); g.lineWidth=2; g.beginPath(); g.arc(v.x,y,4.5,0,7); g.fill(); g.stroke(); });
+    $('#tip').textContent=dm(v.p[0])+' '+wib(v.p[0])+'  |  Suhu '+(v.p[1]/10).toFixed(1)+' °C  |  Kelembapan '+(v.p[2]/10).toFixed(1)+' %'; }
+  const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
+  $('#stats').innerHTML=[['Suhu terendah',Math.min(...tv).toFixed(1)+' °C'],['Suhu tertinggi',Math.max(...tv).toFixed(1)+' °C'],['Suhu rata-rata',avg(tv).toFixed(1)+' °C'],['Lembap terendah',Math.min(...hv).toFixed(1)+' %'],['Lembap tertinggi',Math.max(...hv).toFixed(1)+' %'],['Lembap rata-rata',avg(hv).toFixed(1)+' %']].map(([a,b])=>`<div><small>${a}</small><b class="num">${b}</b></div>`).join('');
+}
+let hover=null;
+['pointermove','pointerdown'].forEach(ev=>$('#cv').addEventListener(ev,e=>{ hover=e.clientX-e.target.getBoundingClientRect().left; drawChart(); }));
+$('#cv').addEventListener('pointerleave',()=>{hover=null;});
+window.addEventListener('resize',drawChart);
+
+/* ---------- render dan polling ---------- */
+function renderAll(){
+  if(!S) return;
+  const s=S, ok=s.ok;
+  $('#chPlc').className='chip '+(ok?'ok':'bad'); setText($('#chPlc span'),ok?'PLC':'PLC putus');
+  const m=$('#chMode'); m.className='chip '+(!ok?'':s.mode===1?'info':s.mode===2?'warn':s.mode===0?'bad':''); setText($('span',m),ok?MODE_TXT[s.mode]:'-');
+  $('#stale').hidden=ok||!connected;
+  setText($('#clock'),(s.ts?wibS(s.ts)+' WIB':'jam belum tersinkron')+(s.rssi?'  ·  Wi-Fi '+s.rssi+' dBm':''));
+  renderPantau(s); renderKontrol(s); renderSetelan(s); renderLock();
+}
+async function tick(){
+  try{
+    const s=await api('/api/data');
+    S=s; connected=true; firstOk=true; $('#offline').hidden=true;
+    settle(s); renderAll();
+  }catch(e){
+    connected=false; $('#offline').hidden=false; setText($('#clock'),'tidak terhubung'); $('#chPlc').className='chip bad';
+  }
+  renderDock(); if(isOpen()) renderLock();
+  setTimeout(tick,document.hidden?4000:1000);
+}
+
+const Demo=null; function demoBar(){}
+/* ---------- Akses jarak jauh lewat MQTT (WebSocket aman) ----------
+   Halaman ini tidak berisi password. Username dan password diketik saat masuk
+   dan hanya disimpan di HP ini bila kotak "Ingat di HP ini" dicentang.
+   Data: BASE/state, BASE/hist, BASE/log, BASE/status (retained). Perintah: BASE/cmd, jawaban: BASE/res. */
+const Remote=(()=>{
+  const LS='kandangRemote1';
+  const cfg={host:'lc12e82c.ala.asia-southeast1.emqxsl.com',port:'8084',path:'/mqtt',base:'plc/kandang',user:'',pass:'',keep:true};
+  const g=id=>document.getElementById(id);
+  let cl=null, linkUp=false, online=null, st=null, stAt=0, hist=[], log=[], tried=false;
+  const waiters=new Map();
+  const T=k=>cfg.base+'/'+k;
+  try{ const j=JSON.parse(localStorage.getItem(LS)||'null'); if(j) Object.assign(cfg,j); }catch(e){}
+  function save(){ try{ if(cfg.keep) localStorage.setItem(LS,JSON.stringify(cfg)); else localStorage.removeItem(LS); }catch(e){} }
+  const dec=p=>{ try{ return new TextDecoder().decode(p); }catch(e){ return String(p); } };
+
+  function showLogin(on,msg){
+    g('login').hidden=!on; g('lgErr').textContent=msg||'';
+    g('lgGo').disabled=false; g('lgGo').textContent='Masuk';
+    if(on){ g('lgUser').value=cfg.user||''; g('lgPass').value=''; g('lgKeep').checked=cfg.keep!==false;
+      g('lgHost').value=cfg.host; g('lgPort').value=cfg.port; g('lgPath').value=cfg.path; g('lgBase').value=cfg.base; }
+  }
+  function onMsg(topic,payload){
+    if(topic.indexOf(cfg.base+'/')!==0) return;
+    const k=topic.slice(cfg.base.length+1), s=dec(payload);
+    try{
+      if(k==='state'){ st=JSON.parse(s); stAt=Date.now(); }
+      else if(k==='hist') hist=JSON.parse(s).p||[];
+      else if(k==='log') log=JSON.parse(s).e||[];
+      else if(k==='status') online=(s==='online');
+      else if(k==='res'){ const j=JSON.parse(s), w=waiters.get(j.r); if(w){ waiters.delete(j.r); w(j); } }
+    }catch(e){}
+  }
+  function stop(){
+    if(cl){ try{ cl.end(true); }catch(e){} cl=null; }
+    linkUp=false; online=null; st=null; hist=[]; log=[];
+    waiters.forEach(w=>w({ok:0,err:'Koneksi diputus.'})); waiters.clear();
+  }
+  function connect(){
+    if(typeof mqtt==='undefined'){ showLogin(true,'Pustaka MQTT gagal dimuat. Periksa internet HP lalu muat ulang halaman.'); return; }
+    stop(); tried=true;
+    g('lgGo').disabled=true; g('lgGo').textContent='Menyambung...';
+    cl=mqtt.connect('wss://'+cfg.host+':'+cfg.port+cfg.path,{username:cfg.user,password:cfg.pass,
+      clientId:'web-'+Math.random().toString(16).slice(2,10),clean:true,keepalive:30,reconnectPeriod:3000,connectTimeout:10000});
+    cl.on('connect',()=>{ linkUp=true; showLogin(false); save();
+      cl.subscribe([T('state'),T('hist'),T('log'),T('status'),T('res')],{qos:0}); });
+    cl.on('message',onMsg);
+    cl.on('close',()=>{ linkUp=false; });
+    cl.on('error',e=>{
+      const m=String((e&&e.message)||e), c=e&&e.code;
+      if(c===4||c===5||/bad user|not authori/i.test(m)){ stop(); showLogin(true,'Username atau password salah, atau akun belum diberi izin di broker.'); }
+    });
+    // Bila belum tersambung setelah 15 detik, minta periksa pengaturan.
+    setTimeout(()=>{ if(cl&&!linkUp&&!g('login').hidden) showLogin(true,'Belum tersambung. Periksa internet HP, port WebSocket, dan pengaturan broker.'); },15000);
+  }
+  function send(text){
+    return new Promise(res=>{
+      if(!cl||!linkUp) return res({ok:0,err:'Tidak terhubung ke broker. Periksa internet HP.'});
+      const rid=Math.random().toString(36).slice(2,8);
+      const to=setTimeout(()=>{ waiters.delete(rid); res({ok:0,err:'ESP32 tidak menjawab. Perintah mungkin tidak sampai, atau akun ini hanya boleh melihat.'}); },7000);
+      waiters.set(rid,j=>{ clearTimeout(to); res(j.ok?{ok:1,id:j.id}:{ok:0,err:j.err||'Ditolak'}); });
+      cl.publish(T('cmd'),text+' #'+rid,{qos:1},err=>{ if(err){ clearTimeout(to); waiters.delete(rid); res({ok:0,err:'Gagal mengirim ke broker.'}); } });
+    });
+  }
+  async function handle(path){
+    const u=new URL(path,'http://x'), p=u.pathname, q=u.searchParams;
+    if(p==='/api/data'){
+      if(!linkUp) throw new Error('broker');
+      if(online===false) throw new Error('esp32 offline');
+      if(!st||Date.now()-stAt>45000) throw new Error('data lama');
+      return st;
+    }
+    if(p==='/api/hist') return {p:hist};
+    if(p==='/api/log') return {e:log};
+    if(p==='/api/mute') return send('mute');
+    if(p==='/api/resetol') return send('resetol');
+    if(p==='/api/manual') return send(q.has('mask')?'mask '+(+q.get('mask')):'manual '+(+q.get('k'))+' '+(+q.get('v')?1:0));
+    if(p==='/api/sp') return send('sp '+(+q.get('k'))+' '+(+q.get('v')));
+    return {ok:0,err:'tidak dikenal'};
+  }
+  function start(){
+    g('loginForm').addEventListener('submit',e=>{
+      e.preventDefault();
+      cfg.user=g('lgUser').value.trim(); cfg.pass=g('lgPass').value; cfg.keep=g('lgKeep').checked;
+      cfg.host=g('lgHost').value.trim(); cfg.port=g('lgPort').value.trim()||'8084';
+      cfg.path=g('lgPath').value.trim()||'/mqtt'; cfg.base=g('lgBase').value.trim().replace(/\/+$/,'')||'plc/kandang';
+      g('lgErr').textContent=''; connect();
+    });
+    const out=document.createElement('button'); out.type='button'; out.className='chip'; out.id='btnOut'; out.textContent='Keluar';
+    out.addEventListener('click',()=>{ stop(); cfg.pass=''; try{ localStorage.removeItem(LS); }catch(e){} showLogin(true); });
+    const chips=document.querySelector('.chips'); if(chips) chips.appendChild(out);
+    if(cfg.user&&cfg.pass) connect(); else showLogin(true);
+  }
+  return {handle,start,connect,stop};
+})();
+Remote.start();
+
+
+try{ setTheme(store.get('theme')||'auto'); }catch(e){}
+buildSet();
+if(DEMO) demoBar();
+route(); renderLock(); tick();
+setInterval(()=>{ if(isOpen()||$('#lockBtn').classList.contains('open')) renderLock(); renderDock(); },1000);
+setInterval(()=>{ if(!$('#p-riwayat').hidden){ loadHist(); loadLog(); } },60000);
+['pointerdown','keydown'].forEach(ev=>document.addEventListener(ev,touch,{passive:true}));
+})();
+</script>
+
+</body>
+</html>
